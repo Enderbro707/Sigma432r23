@@ -1,0 +1,238 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>Чистая кожа</title>
+<meta name="claude:search" content="Мобильная игра-симулятор выдавливания прыщей с реалистичной кожей. Сжимайте прыщи пальцами, следите за давлением, проходите уровни или играйте в бесконечном режиме.">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#3a211c;color:#fff4ee;font:16px -apple-system,system-ui,sans-serif;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+canvas{position:fixed;inset:0;width:100%;height:100%;touch-action:none}
+#hud{position:fixed;top:0;left:0;right:0;padding:calc(env(safe-area-inset-top,0px) + 10px) 14px 8px;display:flex;justify-content:space-between;align-items:center;text-shadow:0 1px 4px #000;pointer-events:none;font-weight:600}
+#hud button{pointer-events:auto;padding:8px 14px;font-size:14px;margin:0}
+#bar{position:fixed;left:24px;right:24px;bottom:calc(env(safe-area-inset-bottom,0px) + 18px);pointer-events:none;text-align:center;text-shadow:0 1px 4px #000;font-size:14px}
+#meter{position:relative;height:14px;border-radius:7px;margin-top:8px;background:linear-gradient(90deg,#8d7a74 0 40%,#5fae6b 40% 78%,#c7372f 78%)}
+#needle{position:absolute;top:-4px;width:5px;height:22px;background:#fff;border-radius:3px;left:0;box-shadow:0 0 4px #000}
+#menu{position:fixed;inset:0;background:#3a211cee;overflow:auto;display:flex;flex-direction:column;align-items:center;padding:calc(env(safe-area-inset-top,0px) + 40px) 24px 40px;box-sizing:border-box;text-align:center}
+h1{font:700 40px Georgia,serif;margin:0 0 8px}
+p{max-width:320px;line-height:1.45;color:#e8c9bd}
+button{font:600 17px -apple-system,system-ui,sans-serif;background:#f1b9a5;color:#3a1a14;border:0;border-radius:14px;padding:14px 22px;margin:6px;touch-action:manipulation}
+button:disabled{opacity:.3}
+#grid{display:grid;grid-template-columns:repeat(5,54px);gap:8px;margin-top:8px}
+#grid button{margin:0;padding:8px 0;height:56px;line-height:1.2}
+#grid small{display:block;font-size:10px}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="hud"><span id="info"></span><button id="back">Меню</button></div>
+<div id="bar"><span id="hint"></span><div id="meter"><div id="needle"></div></div></div>
+<div id="menu"></div>
+<script>
+const $=id=>document.getElementById(id),cv=$('c'),g=cv.getContext('2d');
+const R=(a,b)=>a+Math.random()*(b-a);
+let W,H,D,skin,pim=[],parts=[],marks=[],touches=new Map(),mode=null,level=1,hp=100,score=0,press=0,target=null,pinch0=0,spawnT=0,last=0;
+let save={stars:{},best:0};
+try{save=Object.assign(save,JSON.parse(localStorage.getItem('skin')||'{}'))}catch(e){}
+save.set=Object.assign({vol:1,sens:1,diff:1,tone:-1,juice:1},save.set);
+const store=()=>{try{localStorage.setItem('skin',JSON.stringify(save))}catch(e){}};
+
+/* звук */
+let ac;
+function audio(){try{ac=ac||new (window.AudioContext||window.webkitAudioContext)();ac.resume()}catch(e){}}
+function noise(dur,freq,vol){if(!ac)return;const n=ac.sampleRate*dur|0,b=ac.createBuffer(1,n,ac.sampleRate),d=b.getChannelData(0);for(let i=0;i<n;i++)d[i]=(Math.random()*2-1)*Math.pow(1-i/n,3);const s=ac.createBufferSource(),f=ac.createBiquadFilter(),v=ac.createGain();s.buffer=b;f.type='lowpass';f.frequency.value=freq;v.gain.value=vol*save.set.vol;s.connect(f);f.connect(v);v.connect(ac.destination);s.start()}
+
+/* кожа */
+function makeSkin(){
+ skin=document.createElement('canvas');skin.width=W*D;skin.height=H*D;
+ const s=skin.getContext('2d');s.scale(D,D);
+ const tones=[[222,164,139],[236,188,160],[190,132,104],[214,150,128]],t=tones[save.set.tone]||tones[Math.random()*4|0];
+ s.fillStyle=`rgb(${t})`;s.fillRect(0,0,W,H);
+ const blob=(x,y,r,c)=>{const q=s.createRadialGradient(x,y,0,x,y,r);q.addColorStop(0,c);q.addColorStop(1,'transparent');s.fillStyle=q;s.fillRect(x-r,y-r,r*2,r*2)};
+ for(let i=0;i<70;i++)blob(R(0,W),R(0,H),R(30,110),['rgba(200,80,70,.13)','rgba(255,220,190,.14)','rgba(120,70,60,.09)'][i%3]);
+ s.lineWidth=.5;
+ for(let i=0;i<W*H/90;i++){const x=R(0,W),y=R(0,H),a=(i%2?.6:-.7)+R(-.3,.3),l=R(4,11);s.strokeStyle=i%3?'rgba(120,60,45,.13)':'rgba(255,235,220,.2)';s.beginPath();s.moveTo(x,y);s.lineTo(x+Math.cos(a)*l,y+Math.sin(a)*l);s.stroke()}
+ for(let i=0;i<W*H/220;i++){const x=R(0,W),y=R(0,H),r=R(.4,1.6);s.fillStyle='rgba(110,50,40,.28)';s.beginPath();s.arc(x,y,r,0,7);s.fill();s.fillStyle='rgba(255,235,225,.3)';s.beginPath();s.arc(x+.6,y+r,r*.7,0,7);s.fill()}
+ s.strokeStyle='rgba(70,40,30,.28)';
+ for(let i=0;i<W*H/2500;i++){const x=R(0,W),y=R(0,H);s.beginPath();s.moveTo(x,y);s.quadraticCurveTo(x+R(-4,4),y-6,x+R(-7,7),y-R(8,14));s.stroke()}
+}
+
+function addPimple(){
+ let x,y,n=0;
+ do{x=R(55,W-55);y=R(120,H-140)}while(n++<60&&pim.some(p=>Math.hypot(p.x-x,p.y-y)<85));
+ const lv=mode==='endless'?1+score/80:level;
+ const k=Math.random(),type=k<.3?'black':(lv>2&&k>.75?'boil':'white');
+ pim.push({x,y,type,r:type==='boil'?R(27,34):type==='white'?R(16,22):R(9,12),fill:0,ripe:type==='black'||lv<2?1:R(.3,1),layers:type==='boil'?2:1,out:false,a:R(-.5,.5)});
+}
+
+function drawPimple(p){
+ const r=p.r*(1+p.fill*.18),blk=p.type==='black';
+ const grad=(x,y,rr,stops)=>{const q=g.createRadialGradient(x,y,0,x,y,rr);stops.forEach(s=>q.addColorStop(s[0],s[1]));g.fillStyle=q;g.beginPath();g.arc(x,y,rr,0,7);g.fill()};
+ if(!blk){
+  grad(p.x,p.y,r*2.3,[[0,`rgba(185,35,40,${p.out?.55:.75})`],[.45,'rgba(195,60,55,.4)'],[1,'rgba(195,60,55,0)']]);
+  grad(p.x+3,p.y+4,r*1.15,[[.5,'rgba(90,20,20,.35)'],[1,'rgba(90,20,20,0)']]);
+  grad(p.x-r*.25,p.y-r*.3,r*1.1,[[0,'#ee9d8d'],[.6,'rgba(196,75,70,.9)'],[1,'rgba(180,60,60,0)']]);
+ }
+ if(p.out){grad(p.x,p.y,r*.3,[[0,'#4a0a0c'],[.7,'#8d2024'],[1,'rgba(140,30,35,0)']]);return}
+ if(blk){
+  grad(p.x,p.y,r*1.6,[[0,'rgba(120,70,40,.6)'],[1,'rgba(140,80,60,0)']]);
+  grad(p.x,p.y,r*.55,[[0,'#140b06'],[.7,'#3b2616'],[1,'rgba(90,60,35,0)']]);
+  if(p.fill>.05){g.strokeStyle='#e8d39a';g.lineCap='round';g.lineWidth=r*.55;g.beginPath();g.moveTo(p.x,p.y);const l=p.fill*34;g.quadraticCurveTo(p.x+p.a*l,p.y-l*.6,p.x+p.a*l*.4,p.y-l);g.stroke();g.fillStyle='#38230f';g.beginPath();g.arc(p.x+p.a*l*.4,p.y-l,r*.3,0,7);g.fill()}
+ }else{
+  const h=r*(.2+p.ripe*.25+p.fill*.2);
+  grad(p.x,p.y,h*1.4,[[0,'#fff6c9'],[.6,p.ripe<.7?'rgba(225,150,120,.7)':'#ecd27d'],[1,'rgba(215,110,90,0)']]);
+ }
+ g.fillStyle='rgba(255,255,255,.7)';g.beginPath();g.ellipse(p.x-r*.3,p.y-r*.35,r*.17,r*.09,-.7,0,7);g.fill();
+}
+
+function burst(p){
+ noise(.12,p.type==='boil'?900:2500,.9);setTimeout(()=>noise(.25,600,.5),70);
+ const n=(p.type==='boil'?90:p.type==='white'?45:14)*save.set.juice|0;
+ for(let i=0;i<n;i++){const a=-1.57+p.a+R(-.35,.35)*(i>n*.6?4:1),v=R(30,p.type==='black'?90:260);
+  parts.push({x:p.x,y:p.y,vx:Math.cos(a)*v,vy:Math.sin(a)*v,t:R(.15,.55),r:R(2,p.r*.25),c:i>n*.85?'#9c1f22':i%3?'#f0dc8c':'#fff3c4'})}
+ score+=p.type==='boil'?30:p.type==='white'?15:10;
+}
+
+/* уход */
+let care=0,holes=[],careT=0;
+function careTouch(x,y,dist){
+ if(care===1)marks=marks.filter(m=>{if(Math.hypot(m.x-x,m.y-y)<40)m.a-=.12;return m.a>0});
+ holes.forEach(h=>{if(Math.hypot(h.x-x,h.y-y)>36)return;
+  if(care===2&&!h.anti){h.anti=1;noise(.25,3500,.35)}
+  if(care===3){h.cream=Math.min(1,h.cream+dist/220);if(Math.random()<.08)noise(.06,700,.2)}});
+}
+function careUpdate(dt){
+ if(care===1&&!marks.length)care=2;
+ else if(care===2&&holes.every(h=>h.anti))care=3;
+ else if(care===3&&holes.every(h=>h.cream>=1)){care=4;careT=1.8}
+ else if(care===4&&(careT-=dt)<0){hp=Math.min(100,hp+10);end(true)}
+}
+function drawCare(){
+ const dot=(x,y,r,c)=>{const q=g.createRadialGradient(x,y,0,x,y,r);q.addColorStop(0,c);q.addColorStop(1,'transparent');g.fillStyle=q;g.beginPath();g.arc(x,y,r,0,7);g.fill()};
+ holes.forEach(h=>{
+  dot(h.x,h.y,h.r*1.6,`rgba(175,45,45,${.55*(1-h.cream*.8)})`);
+  if(h.cream<.9)dot(h.x,h.y,7,'rgba(95,15,20,.9)');
+  if(h.anti&&h.cream<.3)dot(h.x,h.y,h.r*1.3,'rgba(225,200,110,.45)');
+  if(care===3&&h.cream>0&&h.cream<1)dot(h.x,h.y,h.r*(.8+h.cream),`rgba(255,255,250,${.95-h.cream*.6})`);
+  if(care===4)dot(h.x-4,h.y-5,h.r,'rgba(255,255,255,.35)');
+ });
+ if(care&&care<4)touches.forEach(t=>{g.font='46px sans-serif';g.textAlign='center';g.fillText(['','☁️','💧','🧴'][care],t.x,t.y-30)});
+}
+
+/* касания */
+function pts(){return [...touches.values()]}
+cv.addEventListener('pointerdown',e=>{audio();e.preventDefault();touches.set(e.pointerId,{x:e.clientX,y:e.clientY});
+ const t=pts(),m=t.length>1?{x:(t[0].x+t[1].x)/2,y:(t[0].y+t[1].y)/2}:t[0];
+ target=pim.filter(p=>!p.out&&Math.hypot(p.x-m.x,p.y-m.y)<p.r+38).sort((a,b)=>Math.hypot(a.x-m.x,a.y-m.y)-Math.hypot(b.x-m.x,b.y-m.y))[0]||null;
+ pinch0=t.length>1?Math.hypot(t[0].x-t[1].x,t[0].y-t[1].y):0;careTouch(e.clientX,e.clientY,0)});
+cv.addEventListener('pointermove',e=>{if(!touches.has(e.pointerId))return;const o=touches.get(e.pointerId);careTouch(e.clientX,e.clientY,Math.hypot(e.clientX-o.x,e.clientY-o.y));touches.set(e.pointerId,{x:e.clientX,y:e.clientY});
+ marks=marks.filter(m=>{if(Math.hypot(m.x-e.clientX,m.y-e.clientY)<30)m.a-=.08;return m.a>0})});
+const up=e=>{touches.delete(e.pointerId);if(!touches.size)target=null;pinch0=0};
+['pointerup','pointercancel'].forEach(n=>cv.addEventListener(n,up));
+['gesturestart','dblclick','contextmenu'].forEach(n=>document.addEventListener(n,e=>e.preventDefault()));
+document.addEventListener('touchend',audio);
+
+let creak=0;
+function update(dt){
+ if(care)return careUpdate(dt);
+ const t=pts();let want=0;
+ if(target&&!target.out&&t.length){
+  if(t.length>1&&pinch0)want=Math.max(0,Math.min(1,(pinch0-Math.hypot(t[0].x-t[1].x,t[0].y-t[1].y))/pinch0*1.7*save.set.sens));
+  else want=press=Math.min(1,press+dt*.5*save.set.sens);
+ }
+ press+=(want-press)*Math.min(1,dt*(want>press?14:6));
+ const p=target;
+ if(p&&!p.out){
+  if(press>.4){
+   p.fill+=dt*(press>.78?1:.6)*(p.ripe>.7?1:.25);
+   if((creak-=dt)<0){noise(.04,500,.25);creak=.16}
+  }
+  if(press>.78){hp-=dt*(p.ripe>.7?16:30)*save.set.diff;if(Math.random()<dt*3)marks.push({x:p.x+R(-25,25),y:p.y+R(-25,25),r:R(8,20),a:.45,c:'120,30,60'})}
+  if(p.fill>=1){burst(p);press=0;if(--p.layers){p.fill=0;p.r*=.8}else{p.out=true;p.age=0;holes.push({x:p.x,y:p.y,r:p.r,anti:0,cream:0});marks.push({x:p.x+R(-8,8),y:p.y-R(8,20),r:R(5,9),a:.8,c:'235,205,120'})}target=null}
+ }
+ pim.forEach(q=>{if(q.out)q.age+=dt;else{q.ripe=Math.min(1,q.ripe+dt*.06);if(q!==target)q.fill=Math.max(0,q.fill-dt*.3)}});
+ pim=pim.filter(q=>!q.out||q.age<6);
+ parts.forEach(q=>{if((q.t-=dt)>0){q.x+=q.vx*dt;q.y+=q.vy*dt;q.vy+=300*dt}else if(!q.done){q.done=1;marks.push({x:q.x,y:q.y,r:q.r,a:.85,c:q.c[1]==='9'?'150,30,35':'238,215,135'})}});
+ parts=parts.filter(q=>!q.done);
+ if(mode==='endless'){
+  if((spawnT-=dt)<0){addPimple();spawnT=Math.max(1,3.5-score/250)}
+  const live=pim.filter(q=>!q.out).length;
+  if(hp<=0||live>9)return end(false,hp<=0?'Кожа сильно травмирована.':'Прыщей стало слишком много.');
+ }else{
+  if(hp<=0)return end(false,'Кожа сильно травмирована.');
+  if(pim.every(q=>q.out)&&!parts.length){care=1;pim=[];press=0;target=null;$('meter').style.display='none'}
+ }
+}
+
+function render(){
+ g.setTransform(D,0,0,D,0,0);
+ g.drawImage(skin,0,0,W,H);
+ pim.forEach(drawPimple);
+ if(care)drawCare();
+ if(target&&press>.03){ /* выпуклость и складки */
+  const p=target,rad=p.r*3.2,snap=g.getImageData?cv:null;
+  for(let i=0;i<5;i++){const rr=rad*(1-i*.16),z=1+press*.055;g.save();g.beginPath();g.arc(p.x,p.y,rr,0,7);g.clip();g.drawImage(snap,(p.x-rr/z)*D,(p.y-rr/z)*D,2*rr/z*D,2*rr/z*D,p.x-rr,p.y-rr,2*rr,2*rr);g.restore()}
+  g.strokeStyle=`rgba(110,35,30,${press*.45})`;g.lineWidth=2.5;
+  for(let i=-2;i<3;i++){g.beginPath();g.moveTo(p.x-p.r*1.6,p.y+i*9);g.quadraticCurveTo(p.x,p.y+i*19,p.x+p.r*1.6,p.y+i*9);g.stroke()}
+ }
+ marks.forEach(m=>{g.fillStyle=`rgba(${m.c},${m.a})`;g.beginPath();g.ellipse(m.x,m.y,m.r,m.r*.75,m.x,0,7);g.fill();if(m.c[0]==='2'){g.fillStyle=`rgba(255,255,255,${m.a*.6})`;g.beginPath();g.arc(m.x-m.r*.3,m.y-m.r*.3,m.r*.22,0,7);g.fill()}});
+ parts.forEach(q=>{g.strokeStyle=q.c;g.lineWidth=q.r*1.6;g.lineCap='round';g.beginPath();g.moveTo(q.x,q.y);g.lineTo(q.x-q.vx*.035,q.y-q.vy*.035);g.stroke()});
+ touches.forEach(t=>{const q=g.createRadialGradient(t.x,t.y,5,t.x,t.y,42);q.addColorStop(0,'rgba(90,30,20,.35)');q.addColorStop(1,'transparent');g.fillStyle=q;g.beginPath();g.arc(t.x,t.y,42,0,7);g.fill()});
+ $('needle').style.left=`calc(${press*100}% - 2px)`;
+ $('info').textContent=(mode==='endless'?`Очки ${score}`:`Уровень ${level}`)+`  |  Кожа ${Math.max(0,Math.ceil(hp))}%`;
+ $('hint').textContent=care?['','Уход 1 из 3: сотри следы ваткой','Уход 2 из 3: коснись каждой ранки антисептиком','Уход 3 из 3: вотри крем в каждую ранку','Кожа чистая и увлажнённая ✨'][care]:target&&target.ripe<.7?'Ещё не созрел, подожди белую головку':'Сожми двумя пальцами или удерживай одним. Следы стирай пальцем';
+}
+
+function loop(now){
+ const dt=Math.min(.05,(now-last)/1000);last=now;
+ if(mode){update(dt);if(mode)render()}
+ requestAnimationFrame(loop);
+}
+
+function start(m,l){
+ audio();mode=m;level=l||1;hp=100;score=0;press=0;pim=[];parts=[];marks=[];target=null;touches.clear();spawnT=2;care=0;holes=[];$('meter').style.display='';
+ makeSkin();$('menu').style.display='none';
+ const n=m==='endless'?3:Math.min(8,1+Math.ceil(level*.6));
+ for(let i=0;i<n;i++)addPimple();
+}
+
+function menu(title,text,extra){
+ mode=null;const el=$('menu');el.style.display='flex';
+ el.innerHTML=`<h1>${title}</h1><p>${text}</p><div>${extra||''}</div><button id="end">Бесконечный режим (рекорд ${save.best})</button><button id="opt">Настройки</button><p>Уровни</p><div id="grid"></div>`;
+ $('opt').onclick=settings;
+ $('end').onclick=()=>start('endless');
+ for(let i=1;i<=20;i++){const b=document.createElement('button'),s=save.stars[i]||0;b.innerHTML=i+`<small>${'★'.repeat(s)||'&nbsp;'}</small>`;b.disabled=i>1&&!save.stars[i-1];b.onclick=()=>start('level',i);$('grid').appendChild(b)}
+}
+
+function settings(){
+ const rows=[['vol','Громкость',[[0,'Выкл'],[.5,'Тихо'],[1,'Норма'],[2,'Громко']]],['sens','Чувствительность',[[.7,'Низкая'],[1,'Средняя'],[1.4,'Высокая']]],['diff','Сложность',[[.5,'Легко'],[1,'Норма'],[1.8,'Сложно']]],['juice','Брызги',[[.4,'Мало'],[1,'Норма'],[2.2,'Много']]],['tone','Тон кожи',[[-1,'Случайный'],[1,'Светлый'],[0,'Средний'],[3,'Розовый'],[2,'Смуглый']]]];
+ const el=$('menu');el.innerHTML='<h1>Настройки</h1>';
+ rows.forEach(([k,name,opts])=>{const p=document.createElement('p'),d=document.createElement('div');p.textContent=name;el.append(p,d);
+  opts.forEach(([v,label])=>{const b=document.createElement('button');b.textContent=label;b.style.cssText='padding:10px 14px;margin:3px;font-size:15px';b.disabled=false;b.style.opacity=save.set[k]===v?1:.45;
+   b.onclick=()=>{save.set[k]=v;store();audio();if(k==='vol')noise(.12,2000,.8);if(k==='tone')makeSkin();const y=el.scrollTop;settings();el.scrollTop=y};d.appendChild(b)})});
+ const rs=document.createElement('button'),ok=document.createElement('button');rs.textContent='Сбросить прогресс';ok.textContent='Готово';
+ rs.onclick=()=>{if(rs.dataset.sure){save.stars={};save.best=0;store();rs.textContent='Прогресс сброшен'}else{rs.dataset.sure=1;rs.textContent='Нажми ещё раз для сброса'}};
+ ok.onclick=()=>menu('Чистая кожа','Выбери режим.');
+ el.append(document.createElement('p'),rs,ok);
+}
+
+function end(win,why){
+ const m=mode,l=level;
+ if(m==='endless'){const rec=score>save.best;if(rec)save.best=score;store();menu(rec?'Новый рекорд':'Игра окончена',`${why} Очки: ${score}.`);return}
+ if(win){const s=hp>80?3:hp>50?2:1;save.stars[l]=Math.max(s,save.stars[l]||0);store()}
+ menu(win?'Чисто!':'Не вышло',win?`Кожа сохранена на ${Math.ceil(hp)}%.`:why,win&&l<20?'<button id="nx">Следующий уровень</button>':!win?'<button id="nx">Ещё раз</button>':'');
+ if($('nx'))$('nx').onclick=()=>start('level',win?l+1:l);
+}
+
+function resize(){W=innerWidth;H=innerHeight;D=Math.min(2,devicePixelRatio||1);cv.width=W*D;cv.height=H*D;makeSkin();
+ pim.forEach(p=>{p.x=Math.min(p.x,W-55);p.y=Math.min(p.y,H-140)})}
+addEventListener('resize',resize);
+$('back').onclick=()=>menu('Чистая кожа','Выбери режим.');
+resize();
+menu('Чистая кожа','Держи давление в зелёной зоне. Красная зона оставляет синяки. Незрелые прыщи лучше подождать.');
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
